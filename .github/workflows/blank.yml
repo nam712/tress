@@ -1,0 +1,122 @@
+name: Professional CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - dev
+
+env:
+  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+  API_IMAGE_NAME: productshop-api
+  FRONTEND_IMAGE_NAME: productshop-frontend
+
+jobs:
+  ######################################################
+  # JOB 1: CHẠY TEST TRÊN MỖI PULL REQUEST VÀO `dev`
+  # Mục đích: Đảm bảo chất lượng code trước khi merge.
+  ######################################################
+  run-tests:
+    name: Build and Run Tests
+    # Chỉ chạy job này khi sự kiện là pull_request nhắm vào `dev`
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Backend Unit Tests
+        run: |
+          echo "Giả lập chạy unit test cho backend..."
+          # Thay thế bằng lệnh test thực tế của bạn, ví dụ:
+          # dotnet test ./backend/backend.sln --verbosity normal
+
+      - name: Run Frontend Unit Tests
+        run: |
+          echo "Giả lập chạy unit test cho frontend..."
+          # Thay thế bằng lệnh test thực tế của bạn, ví dụ:
+          # cd ./frontend && npm install && npm test
+
+      - name: Build check (Không push)
+        run: |
+          echo "Build thử Docker images để kiểm tra lỗi..."
+          docker build -t temp-api ./backend/backend
+          docker build -t temp-frontend ./frontend
+          echo "Build check successful!"
+
+  ######################################################
+  # JOB 2: BUILD & DEPLOY LÊN MÔI TRƯỜNG STAGING
+  # Mục đích: Tự động deploy lên Staging sau khi merge vào `dev`.
+  ######################################################
+  deploy-to-staging:
+    name: Build and Deploy to Staging
+    # Chỉ chạy job này khi có push mới vào nhánh `dev`
+    if: github.event_name == 'push' && github.ref_name == 'dev'
+    needs: run-tests # Chỉ chạy nếu PR đã được mở và test (tùy chọn, có thể bỏ)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Docker login
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Push Images for Staging
+        run: |
+          # Gắn tag 'dev' cho môi trường Staging
+          docker build -t ${{ env.DOCKERHUB_USERNAME }}/${{ env.API_IMAGE_NAME }}:dev ./backend/backend
+          docker push ${{ env.DOCKERHUB_USERNAME }}/${{ env.API_IMAGE_NAME }}:dev
+
+          docker build -t ${{ env.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE_NAME }}:dev ./frontend
+          docker push ${{ env.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE_NAME }}:dev
+
+      - name: Trigger Staging Server Deployment
+        run: |
+          echo "Đang deploy lên server Staging..."
+          # Ở đây sẽ là script gọi deploy lên server Staging (SSH, webhook, etc.)
+          echo "Deploy Staging thành công!"
+
+  ######################################################
+  # JOB 3: BUILD & DEPLOY LÊN MÔI TRƯỜNG PRODUCTION
+  # Mục đích: Deploy phiên bản chính thức lên Production sau khi merge vào `main`.
+  ######################################################
+  deploy-to-production:
+    name: Build and Deploy to Production
+    # Chỉ chạy job này khi có push mới vào nhánh `main`
+    if: github.event_name == 'push' && github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    environment: production # Sử dụng môi trường production để bảo vệ secrets
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Docker login
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Push Images for Production
+        run: |
+          # Gắn 2 tag: 'latest' và một tag phiên bản duy nhất (commit SHA ngắn)
+          COMMIT_SHA_SHORT=$(git rev-parse --short HEAD)
+
+          docker build -t ${{ env.DOCKERHUB_USERNAME }}/${{ env.API_IMAGE_NAME }}:latest -t ${{ env.DOCKERHUB_USERNAME }}/${{ env.API_IMAGE_NAME }}:${COMMIT_SHA_SHORT} ./backend/backend
+          docker push ${{ env.DOCKERHUB_USERNAME }}/${{ env.API_IMAGE_NAME }}:latest
+          docker push ${{ env.DOCKERHUB_USERNAME }}/${{ env.API_IMAGE_NAME }}:${COMMIT_SHA_SHORT}
+
+          docker build -t ${{ env.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE_NAME }}:latest -t ${{ env.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE_NAME }}:${COMMIT_SHA_SHORT} ./frontend
+          docker push ${{ env.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE_NAME }}:latest
+          docker push ${{ env.DOCKERHUB_USERNAME }}/${{ env.FRONTEND_IMAGE_NAME }}:${COMMIT_SHA_SHORT}
+
+      - name: Trigger Production Server Deployment
+        run: |
+          echo "ĐANG DEPLOY LÊN SERVER PRODUCTION!"
+          # Script gọi deploy lên server Production
+          echo "Deploy Production thành công!"
